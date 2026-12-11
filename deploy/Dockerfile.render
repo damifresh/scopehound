@@ -1,0 +1,39 @@
+# Single-container production build for Render: bundles the fixture +
+# scanner + dashboard into one web service with /healthz, /api/replay.
+#
+# Stage 1: build the Go binaries
+FROM golang:1.23-bookworm AS gobuild
+WORKDIR /src
+RUN apt-get update && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
+COPY go.mod ./
+RUN go mod download 2>/dev/null || true
+COPY . .
+RUN go build -o /out/scanner ./cmd/scanner \
+    && go build -o /out/dashboard ./cmd/dashboard
+
+# Stage 2: the Python fixture
+FROM python:3.11-slim AS pybuild
+RUN pip install --no-cache-dir fastapi uvicorn
+COPY fixtures/app.py /fixture/app.py
+
+# Stage 3: runtime — one container running fixture (8081) + scanner (8082)
+# + dashboard (8080). On a single free-tier Render web service the external
+# port is 8080; the scanner and fixture are reachable on localhost.
+FROM python:3.11-slim
+RUN apt-get update && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=gobuild /out/scanner /usr/local/bin/scanner
+COPY --from=gobuild /out/dashboard /usr/local/bin/dashboard
+COPY --from=pybuild /fixture /fixture
+COPY deploy/supervise.sh /usr/local/bin/supervise.sh
+RUN chmod +x /usr/local/bin/supervise.sh
+
+EXPOSE 8080
+ENV RENDER_EXTERNAL_URL=http://127.0.0.1:8080
+ENV LLM_BASE_URL="" ENV LLM_MODEL=""
+
+HEALTHCHECK --interval=10s --timeout=5s --retries=6 \
+  CMD curl -fsS http://127.0.0.1:8080/healthz || exit 1
+
+ENTRYPOINT ["/usr/local/bin/supervise.sh"]

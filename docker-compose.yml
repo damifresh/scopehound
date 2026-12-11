@@ -1,0 +1,58 @@
+services:
+  fixture:
+    build:
+      context: ./fixtures
+      dockerfile: Dockerfile
+    image: scopehound/fixture:0.1.0
+    container_name: scopehound_fixture
+    restart: no
+    init: true
+    ports:
+      - "8081:8081"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8081/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  scanner:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.scanner
+    image: scopehound/scanner:0.1.0
+    container_name: scopehound_scanner
+    depends_on:
+      fixture:
+        condition: service_healthy
+    environment:
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      SCOPE_MOCK: "fixture"
+    ports:
+      - "8082:8082"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8082/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.dashboard
+    image: scopehound/dashboard:0.1.0
+    container_name: scopehound_dashboard
+    depends_on:
+      scanner:
+        condition: service_healthy
+    environment:
+      RENDER_EXTERNAL_URL: ${RENDER_EXTERNAL_URL:-http://127.0.0.1:8080}
+      SCANNER_URL: http://scanner:8082
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 10

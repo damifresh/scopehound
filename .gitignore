@@ -1,0 +1,35 @@
+# OS / editor
+.DS_Store
+*.swp
+*~
+.idea/
+.vscode/
+
+# Go build
+*.exe
+bin/
+out/
+coverage.out
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+
+# Node (dashboard dev sources, if added later)
+node_modules/
+
+# Runtime / secrets — never commit
+.env
+*.env
+data/
+*.sqlite
+*.sqlite3
+logs/
+
+# Local build artifacts we do not want in the public repo
+*.log
+recordings/*/trace-internal.jsonl
+recordings/*/secret-*.txt

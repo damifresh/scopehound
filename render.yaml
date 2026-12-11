@@ -1,0 +1,20 @@
+# Render Blueprint — one free-tier web service running the demo.
+# Push this to GitHub, Render → New → Blueprint → select the repo.
+services:
+  - type: web
+    name: scopehound-demo
+    plan: free
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile.render
+    buildDir: .
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: RENDER_EXTERNAL_URL
+        value: ${{SERVICE_HOST}}
+      - key: LLM_BASE_URL
+        # Leave empty to run in deterministic scripted mode (no LLM key needed).
+        # OR set to a local OpenAI-compatible sidecar / Groq / OpenRouter.
+        value: ""
+      - key: LLM_MODEL
+        value: ""
