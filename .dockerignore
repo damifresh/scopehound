@@ -1,0 +1,12 @@
+# Keep the Render/dockern build context lean. The Dockerfile COPYs exactly:
+#   scopehound/  fixtures/  deploy/supervise.sh
+# so everything below is safe to keep out of the context.
+.git
+.gitignore
+docs/
+scripts/
+recordings/
+*.md
+docker-compose.yml
+deploy/Dockerfile.*
+!deploy/supervise.sh
