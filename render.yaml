@@ -26,3 +26,8 @@ services:
         value: http://127.0.0.1:8083
       - key: DATA_DIR
         value: /tmp/scopehound-render
+      # Pin the container-internal ports. Render injects its own PORT into the
+      # container env; the dashboard's foreground listener must stay on 8080 to
+      # match EXPOSE/HEALTHCHECK, so we override it explicitly.
+      - key: PORT
+        value: "8080"

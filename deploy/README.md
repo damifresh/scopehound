@@ -25,6 +25,13 @@ The same container serves the dashboard at the public port; the scanner and
 the intentionally vulnerable fixture are running on localhost inside the
 same container.
 
+> **Build-verified.** This image has been built and exercised end-to-end
+> locally (colima / Linux-userspace via Docker) — all four processes come up
+> healthy and a fresh in-container `POST /api/replay` reproduces the
+> deterministic outcome (`7 Validated / 1 False Positive / 1 blocked /
+> concordance 0.875 / 26-entry chain re-hash ok`). See `recordings/` for the
+> reference-run artifacts.
+
 ## Health probes
 
 Render's default health probe hits `/healthz`. The dashboard (port 8080)

@@ -72,9 +72,16 @@ RUN chmod +x /usr/local/bin/supervise.sh
 # Render routes the free-tier web service at :8080. The scanner and both
 # fixtures are loopback-only inside the container; the dashboard proxies
 # them for the reviewer.
+#
+# PORT is pinned to 8080: Render injects its own PORT into the container env,
+# and the dashboard's foreground listener must stay on the same port as
+# EXPOSE/HEALTHCHECK. (The scanner reads PORT too, so it also stays at 8082
+# via its own default — it never sees this env in supervise.sh because it's
+# passed PORT=8082 explicitly.)
 ENV FIXTURE_BASE=http://127.0.0.1:8081 \
     PATCHED_BASE=http://127.0.0.1:8083 \
     DATA_DIR=/tmp/scopehound-render \
+    PORT=8080 \
     PYTHONUNBUFFERED=1
 VOLUME ["/tmp/scopehound-render"]
 
