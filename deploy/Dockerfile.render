@@ -27,21 +27,26 @@ WORKDIR /module
 COPY scopehound/go.mod ./
 # No external deps, but keep it explicit for future-proofing.
 RUN go mod download 2>/dev/null || true
+# COPY scopehound/ ./ copies the CONTENTS of scopehound/ into /module, so the
+# module root (go.mod, cmd/, agents/, ...) lands at /module itself. The build
+# targets are therefore ./cmd/... (not ./scopehound/cmd/...).
 COPY scopehound/ ./
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/scanner ./scopehound/cmd/scanner \
- && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/dashboard ./scopehound/cmd/dashboard \
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/scanner ./cmd/scanner \
+ && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/dashboard ./cmd/dashboard \
  && install -m 0755 /out/scanner /usr/local/bin/scanner \
  && install -m 0755 /out/dashboard /usr/local/bin/dashboard \
  && rm -rf /module /out
 
 # --------------------------------------------------------------------------
-# Stage 2: Python fixtures (vulnerable + patched sibling).
+# Stage 2: stage the Python fixtures (vulnerable + patched sibling).
+#
+# We deliberately do NOT pip-install here: the final runtime image installs
+# fastapi+uvicorn itself (a fresh python:3.12-slim copy of this stage's
+# site-packages would be the fragile move). This stage only assembles the
+# /opt/scopehound/fixture package so the app-string "fixture.app:app" and
+# "fixture.app_patched:app" resolve with CWD=/opt/scopehound.
 # --------------------------------------------------------------------------
 FROM python:3.12-slim AS pybuild
-RUN pip install --no-cache-dir fastapi uvicorn
-# Copy both fixtures so that /opt/scopehound/fixture is a regular Python
-# package ("fixture.app" / "fixture.app_patched"). supervise.sh runs uvicorn
-# with CWD=/opt/scopehound so the relative import path is stable.
 RUN mkdir -p /opt/scopehound/fixture
 COPY fixtures/__init__.py /opt/scopehound/fixture/__init__.py
 COPY fixtures/app.py /opt/scopehound/fixture/app.py
@@ -54,6 +59,10 @@ FROM python:3.12-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl \
  && rm -rf /var/lib/apt/lists/*
+# Install the fixtures' Python deps in the FINAL stage so they ship with the
+# runtime image. (Installing them in an intermediate build stage and only
+# copying the .py files — the previous layout — lost the site-packages.)
+RUN pip install --no-cache-dir fastapi uvicorn
 COPY --from=gobuild /usr/local/bin/scanner /usr/local/bin/scanner
 COPY --from=gobuild /usr/local/bin/dashboard /usr/local/bin/dashboard
 COPY --from=pybuild /opt/scopehound /opt/scopehound
