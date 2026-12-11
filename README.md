@@ -20,6 +20,40 @@
 
 ---
 
+## Run it in 4 clicks (deploy to Render)
+
+This repo is a [Render Blueprint](./render.yaml). One free-tier **Web
+
+Service** gives you a public URL that runs the whole demo (dashboard +
+scanner + both fixtures in a single container, judge-facing, no setup, no
+keys):
+
+1. [render.com](https://render.com) → **New** → **Blueprint**.
+2. Select the `damifresh/scopehound` repository. Render reads `render.yaml`
+   at the repo root automatically.
+3. Confirm: service `scopehound-demo`, **Web Service**, **Free** plan.
+4. **Create.** First build ≈ 3–5 min; after that, every push auto-deploys.
+
+The public URL serves:
+
+- `GET  /healthz`       — liveness
+- `POST /api/replay`    — kick a fresh full run
+- `GET  /api/status`    — run state, claims, scope manifest, chain status
+- `GET  /api/verify`    — re-hash the entire evidence ledger, live
+- `GET  /api/ledger`    — the full evidence chain (JSON)
+- `GET  /api/report`    — the rendered report
+
+> **Why is the demo "127.0.0.1" by design?** The target is a local,
+> intentionally-vulnerable fixture that lives in the same container as the
+> scanner. Nothing probes can leave the machine — that's the whole point of
+> the scope gate. The Render URL exposes only the dashboard; the scanner and
+> fixtures are loopback-only *inside* the container.
+
+Full build-from-source instructions (Docker, or bare metal) are in
+[deploy/README.md](./deploy/README.md).
+
+---
+
 ## What it is
 
 SCOPEHOUND is an autonomous multi-agent system that turns "is this app safe?"
