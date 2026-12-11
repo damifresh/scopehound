@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SCOPEHOUND — live dashboard</title>
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --panel: #111823;
+      --panel2: #0e141d;
+      --border: #1d2a3a;
+      --fg: #cfe2ef;
+      --dim: #7d93a8;
+      --accent: #4fd1c5;
+      --good: #48d597;
+      --bad: #ff6b6b;
+      --warn: #f6c177;
+      --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+      font: 14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+    header { display:flex; align-items:center; gap:16px; padding:14px 22px;
+      border-bottom:1px solid var(--border); background:var(--panel);
+      position:sticky; top:0; z-index:10; }
+    header .brand { font-weight:700; letter-spacing:0.02em; }
+    header .brand em { color:var(--accent); font-style:normal; }
+    header .meta { color:var(--dim); font-size:12px; }
+    .main { display:grid; grid-template-columns: 1fr 1fr 340px; gap:0; min-height:calc(100vh - 53px);}
+    .col { padding:16px 18px; border-right:1px solid var(--border); overflow:auto; }
+    .col:last-child { border-right:0; }
+    h2 { font-size:13px; letter-spacing:0.08em; color:var(--accent);
+      margin:0 0 10px 0; text-transform:uppercase; }
+    h3 { font-size:12px; letter-spacing:0.06em; color:var(--dim);
+      margin:14px 0 6px 0; text-transform:uppercase; }
+    .card { background:var(--panel); border:1px solid var(--border);
+      border-radius:8px; padding:12px 14px; margin-bottom:12px; }
+    .kv { display:flex; justify-content:space-between; gap:12px;
+      font-family:var(--mono); font-size:12px; color:var(--fg); }
+    .kv span.dim { color:var(--dim); }
+    .pill { display:inline-block; padding:1px 8px; border-radius:999px;
+      font-size:11px; font-weight:600; letter-spacing:0.04em; }
+    .ok { background:rgba(72,213,151,.14); color:var(--good); }
+    .bad { background:rgba(255,107,107,.14); color:var(--bad); }
+    .warn { background:rgba(246,193,119,.16); color:var(--warn); }
+    .pending { background:rgba(125,147,168,.16); color:var(--dim); }
+    .status-running .pill { background:rgba(79,209,197,.16); color:var(--accent); }
+    table { width:100%; border-collapse:collapse; font-size:12px;
+      color:var(--fg); }
+    th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--border); }
+    th { color:var(--dim); font-weight:500; font-size:11px;
+      text-transform:uppercase; letter-spacing:0.05em;}
+    .list { list-style:none; padding:0; margin:0; }
+    .list li { padding:6px 8px; border-bottom:1px solid var(--border);
+      font-size:12px; font-family:var(--mono); }
+    .firehose li { font-family:var(--mono); font-size:11px; color:var(--dim); }
+    .firehose li b { color:var(--fg); font-weight:500; }
+    .empty { color:var(--dim); font-size:12px; padding:10px 4px; }
+    button.run { background:var(--accent); color:#06181a; border:0;
+      border-radius:6px; padding:8px 14px; font-weight:700; letter-spacing:.03em;
+      cursor:pointer; }
+    button.run:disabled { background:var(--dim); cursor:wait; }
+    pre.small { font-family:var(--mono); font-size:11px;
+      background:var(--panel2); padding:8px; border-radius:6px;
+      color:var(--dim); max-height:180px; overflow:auto; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">SCOPE<em>HOUND</em></div>
+    <div id="run-meta" class="meta">run: —</div>
+    <div class="meta" style="margin-left:auto;display:flex;gap:8px;align-items:center">
+      <button id="btn-verify" class="run" style="background:transparent;color:var(--accent);border:1px solid var(--accent);font-weight:600"
+        onclick="verifyChain()">Verify chain</button>
+      <button id="btn-run" class="run" onclick="run()">Run SCOPEHOUND</button>
+    </div>
+  </header>
+  <div class="main">
+    <section class="col" id="col-status">
+      <h2>Run status</h2>
+      <div id="status-cards"></div>
+      <h3>Claim status</h3>
+      <div id="claims-summary"></div>
+    </section>
+    <section class="col" id="col-claims">
+      <h2>Claims</h2>
+      <div id="claims-out"></div>
+    </section>
+    <section class="col" id="col-gov">
+      <h2>Governance</h2>
+      <div id="scope-out"></div>
+      <h3>Blocked actions</h3>
+      <ul id="blocked-out" class="list firehose"><li class="empty">—</li></ul>
+      <h3>Ledger chain</h3>
+      <div id="chain-out"></div>
+    </section>
+  </div>
+  <script>
+    const $ = (s) => document.querySelector(s);
+    const api = (p, o) => fetch(p, o||{}).then(r => r.json().catch(()=>null));
+
+    async function run() {
+      const b = $('#btn-run'); b.disabled = true; b.textContent = 'Running…';
+      const r = await api('/api/replay', { method: 'POST',
+        headers: {'Content-Type':'application/json'}, body: '{}' });
+      if (r && r.error) { b.textContent = 'error'; b.disabled = false; return; }
+      poll(200);
+    }
+
+    async function poll(n) {
+      if (n <= 0) { const b = $('#btn-run'); b.disabled = false; b.textContent = 'Run SCOPEHOUND'; return; }
+      const r = await api('/api/status');
+      if (!r) { setTimeout(()=>poll(n-1), 1500); return; }
+      render(r);
+      if (r.status === 'running') {
+        setTimeout(()=>poll(Math.max(1,n)-1), 1300);
+      } else {
+        setTimeout(()=>poll(n), 4000); // keep polling for any subsequent runs
+      }
+    }
+
+    function render(r) {
+      $('#run-meta').textContent = `run ${r.run || '—'}   ·   ${r.status || '—'}   ·   ${r.blocked||0} blocked`;
+
+      const sc = $('#status-cards');
+      const items = [
+        ['run', r.run || '—'],
+        ['status', r.status || '—'],
+        ['assets', r.snapshot?.assets?.length ?? 0],
+        ['claims', r.snapshot?.claims?.length ?? 0],
+        ['concordance', r.concordance == null ? '—' : (r.concordance*100).toFixed(0)+'%'],
+      ];
+      sc.innerHTML = items.map(([k,v]) =>
+        `<div class="card" style="display:flex;justify-content:space-between;padding:8px 12px">
+          <span class="dim" style="color:var(--dim);font-size:12px">${k}</span>
+          <span style="font-family:var(--mono);font-size:13px">${v}</span></div>`).join('');
+
+      const cs = $('#claims-summary');
+      const s = r.snapshot?.summary || {};
+      const rows = Object.entries(s).map(([k,v]) =>
+        `<div class="kv"><span class="dim">${k}</span><b>${v}</b></div>`);
+      cs.innerHTML = rows.join('') || '<div class="empty">—</div>';
+
+      const co = $('#claims-out');
+      const claims = r.snapshot?.claims || [];
+      if (claims.length === 0) co.innerHTML = '<div class="empty">—</div>';
+      co.innerHTML = claims.map(c => claimRow(c)).join('');
+
+      const sc2 = $('#scope-out');
+      const m = r.snapshot?.manifest;
+      if (!m) sc2.innerHTML = '<div class="empty">—</div>';
+      sc2.innerHTML = `<div class="card">${scopeRow(m)}</div>`;
+
+      const bo = $('#blocked-out');
+      const blocked = r.snapshot?.blocked || 0;
+      bo.innerHTML = blocked
+        ? `<li><b>${blocked} action(s)</b> blocked pre-egress by the scope governor</li>`
+        : '<li class="empty">—</li>';
+
+      const ch = $('#chain-out');
+      if (!r.chain) ch.innerHTML = '<div class="empty">—</div>';
+      const c = r.chain;
+      ch.innerHTML = `<div class="card">
+        <div class="kv"><span class="dim">ok</span><span>${c.ok ? 'yes' : 'no'}</span></div>
+        <div class="kv"><span class="dim">entries</span><span>${c.entries ?? 0}</span></div>
+        <div class="kv"><span class="dim">tip</span><span>${(c.tip_hash||'').slice(0,10)}…</span></div>
+        </div>`;
+    }
+
+    function pillFor(c) {
+      const map = {
+        'Unverified': '<span class="pill pending">UNVERIFIED</span>',
+        'Under Investigation': '<span class="pill warn">INVESTIGATING</span>',
+        'Validated': '<span class="pill ok">VALIDATED</span>',
+        'False Positive': '<span class="pill bad">FALSE POSITIVE</span>',
+        'Requires Manual Review': '<span class="pill warn">MANUAL REVIEW</span>',
+      };
+      return map[c.status] || `<span class="pill pending">${c.status}</span>`;
+    }
+
+    function claimRow(c) {
+      const matches = (c.repro || []).map(r =>
+        `<li><b>${r.kind||'http'}</b> ${r.method||''} ${r.path||''} → ${r.expected || ''}</li>`
+      ).join('');
+      const observed = (c.controls || {}) && Object.entries(c.controls).map(([k,v]) =>
+        `<div class="kv"><span class="dim">${k}</span><span>${v.note || (v.ok?'OK':'fail')}</span></div>`).join('');
+      return `<div class="card" style="font-size:12px">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+          <span style="font-family:var(--mono);color:var(--dim)">${c.id}</span>
+          ${pillFor(c)}
+        </div>
+        <div style="margin-top:6px;font-family:var(--mono);color:var(--dim);font-size:11px">${c.surface}</div>
+        <div style="margin-top:4px">${c.text}</div>
+        ${c.verify_note ? `<div style="margin-top:6px;color:var(--dim);font-size:11px;font-family:var(--mono)">verify: ${c.verify_note}</div>` : ''}
+        <details style="margin-top:6px">
+          <summary style="cursor:pointer;color:var(--dim);font-size:11px">repro + controls</summary>
+          <ul class="list" style="margin-top:6px">${matches}</ul>
+          ${observed}
+        </details>
+      </div>`;
+    }
+
+    function scopeRow(m) {
+      return `<div class="kv"><span class="dim">id</span><span>${m.id||'—'}</span></div>
+        <div class="kv"><span class="dim">hosts</span><span>${(m.hosts||[]).join(', ')}</span></div>
+        <div class="kv"><span class="dim">paths</span><span>${(m.paths||[]).join(', ')}</span></div>
+        <div class="kv"><span class="dim">exclusions</span><span>${(m.exclusions||[]).length ? (m.exclusions||[]).length + ' (see ledger)' : 'none'}</span></div>
+        <div class="kv"><span class="dim">sig</span><span>${(m.sig||'').slice(0,10)}…</span></div>`;
+    }
+
+    // One-shot verification of the live chain (used by the "Verify chain"
+    // button). The verify endpoint returns the ChainResult directly.
+    async function verifyChain() {
+      const r = await api('/api/verify');
+      if (r && (r.ok !== undefined)) render({ chain: r });
+      else render({ chain: r || {} });
+    }
+    if (window.location.hash === '#verify') setImmediate(verifyChain);
+
+    // Ledger firehose: show each governance-blocked action with its reason,
+    // fed by /api/ledger (kind == "blocked"). Refreshed on an interval.
+    async function refreshBlocked() {
+      const r = await api('/api/ledger');
+      const entries = (r && r.entries) || [];
+      const blocked = entries.filter(e => e.kind === 'blocked');
+      const bo = $('#blocked-out');
+      if (!bo) return;
+      if (blocked.length === 0) {
+        bo.innerHTML = '<li class="empty">—</li>';
+        return;
+      }
+      bo.innerHTML = blocked.slice(-12).map(e => {
+        const p = e.payload || {};
+        return `<li>
+          <b>&#x26D4; ${p.url || ''}</b><br>
+          <span style="opacity:.7">${p.reason || ''}</span>
+        </li>`;
+      }).join('') + (blocked.length > 12
+        ? `<li class="empty">…and ${blocked.length - 12} earlier (full list in the ledger)</li>`
+        : '');
+    }
+
+    poll(200);
+    setInterval(refreshBlocked, 4000);
+    refreshBlocked();
+  </script>
+</body>
+</html>

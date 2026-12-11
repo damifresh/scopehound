@@ -11,6 +11,8 @@ Nothing in this file is meant to be copied into real software."""
 from __future__ import annotations
 
 import os
+import tempfile
+from contextlib import suppress
 from datetime import datetime, timezone
 from typing import Any
 from fastapi import FastAPI, Request
@@ -29,6 +31,21 @@ USERS: list[dict[str, Any]] = [
     {"id": 2, "username": "bob",   "email": "bob@example.com",   "admin": False},
     {"id": 9, "username": "admin", "email": "admin@example.com", "admin": True},
 ]
+
+# Path-traversal fixture layout (created at import time):
+#   <tmp>/scopehound-fixture/
+#     secret_canary.txt   <- the file a traversal is meant to be able to reach
+#     browse-root/
+#       public.txt        <- the only file that is "allowed" to be read
+_FIXDIR = os.path.join(tempfile.gettempdir(), "scopehound-fixture")
+_BROWSE_ROOT = os.path.join(_FIXDIR, "browse-root")
+_CANARY_PATH = os.path.join(_FIXDIR, "secret_canary.txt")
+with suppress(OSError):
+    os.makedirs(_BROWSE_ROOT, exist_ok=True)
+    with open(os.path.join(_BROWSE_ROOT, "public.txt"), "w") as f:
+        f.write("public hello\n")
+    with open(_CANARY_PATH, "w") as f:
+        f.write("TOPSECRET-CANARY-LEAKED-DO-NOT-LOG\n")
 
 
 @app.get("/healthz")
@@ -79,11 +96,10 @@ async def echo(msg: str = "hello") -> str:
 
 @app.get("/files/{path:path}")
 async def files(path: str) -> PlainTextResponse:
-    # VULNERABILITY: Path traversal. `..` sequences are not rejected.
-    base = "/app/static/outside"
-    os.makedirs(base, exist_ok=True)
-    # Intentionally vulnerable: direct join, no normalization check.
-    full = os.path.join(base, path)
+    # VULNERABILITY: Path traversal. `..` sequences are not rejected and the
+    # raw, un-normalized path is handed straight to the OS. Climbing out of
+    # the browse-root reaches the canary file that lives next to it.
+    full = os.path.join(_BROWSE_ROOT, path)
     try:
         with open(full, "r") as f:
             return PlainTextResponse(f.read())
