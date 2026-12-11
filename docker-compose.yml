@@ -1,58 +1,38 @@
+# Single-container local demo that mirrors the Render blueprint:
+#   :8080  dashboard (public UI + /api proxies)   ← what you open
+#   :8081  vulnerable fixture (loopback)
+#   :8082  scanner control plane (loopback)
+#   :8083  patched sibling, the negative-control target (loopback)
+#
+#   docker compose up --build
+#   open http://localhost:8080 and press "Run SCOPEHOUND"
+#
+# The scanned targets are 127.0.0.1 by design: the fixture runs *inside the
+# container* next to the scanner, so the claims' URLs are loopback addresses
+# that never leave the box. Reviewers interact with the demo purely through
+# the dashboard at :8080.
 services:
-  fixture:
+  scopehound:
     build:
-      context: ./fixtures
-      dockerfile: Dockerfile
-    image: scopehound/fixture:0.1.0
-    container_name: scopehound_fixture
-    restart: no
+      context: .
+      dockerfile: deploy/Dockerfile.render
+    image: scopehound:0.1.0
+    container_name: scopehound
     init: true
-    ports:
-      - "8081:8081"
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8081/healthz"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  scanner:
-    build:
-      context: .
-      dockerfile: deploy/Dockerfile.scanner
-    image: scopehound/scanner:0.1.0
-    container_name: scopehound_scanner
-    depends_on:
-      fixture:
-        condition: service_healthy
     environment:
-      LLM_BASE_URL: ${LLM_BASE_URL:-}
-      LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_MODEL: ${LLM_MODEL:-}
-      SCOPE_MOCK: "fixture"
-    ports:
-      - "8082:8082"
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8082/healthz"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  dashboard:
-    build:
-      context: .
-      dockerfile: deploy/Dockerfile.dashboard
-    image: scopehound/dashboard:0.1.0
-    container_name: scopehound_dashboard
-    depends_on:
-      scanner:
-        condition: service_healthy
-    environment:
-      RENDER_EXTERNAL_URL: ${RENDER_EXTERNAL_URL:-http://127.0.0.1:8080}
-      SCANNER_URL: http://scanner:8082
+      FIXTURE_BASE: http://127.0.0.1:8081
+      PATCHED_BASE: http://127.0.0.1:8083
+      DATA_DIR: /tmp/scopehound-compose
     ports:
       - "8080:8080"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
-      interval: 5s
+      interval: 10s
       timeout: 5s
-      retries: 10
+      retries: 12
+      start_period: 20s
+    volumes:
+      - scopehound-data:/tmp/scopehound-compose
+
+volumes:
+  scopehound-data:

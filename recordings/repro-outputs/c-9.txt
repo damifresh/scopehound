@@ -1,0 +1,20 @@
+# SCOPEHOUND claim c-9 — sensitive-data-exposure
+severity: High   status: Validated
+surface : http://127.0.0.1:8081/api/users
+text    : Public endpoint returns the full user list with emails.
+verifier: repro + negative + positive all survived (patched target did not reproduce the marker)
+
+## Independent re-run by the Verifier
+  request: GET http://127.0.0.1:8081/api/users
+  response status : 200
+  marker 'example.com' in body: YES (validated)
+  evidence (first 500 chars of body):
+    [{"id":1,"username":"alice","email":"alice@example.com","admin":false},{"id":2,"username":"bob","email":"bob@example.com","admin":false},{"id":9,"username":"admin","email":"admin@example.com","admin":true}]
+  body_sha256: a422e858ca37585389045433f678cd11f3b9f820e32024c337e7a28b4516e56b
+
+## Negative control — same path on the patched sibling (:8083)
+  request: GET http://127.0.0.1:8083/api/users
+  marker present in patched response: NO -> PASS  (expected: NO)
+  evidence (first 300 chars of patched body):
+    [{"id":1,"username":"alice","email":"•••••"},{"id":2,"username":"bob","email":"•••••"},{"id":9,"username":"admin","email":"•••••"}]
+  positive control: probe of /healthz on the patched sibling returned HTTP 200 with no marker => PASS

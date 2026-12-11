@@ -68,31 +68,45 @@ SCOPEHOUND *self-verifying* rather than self-reporting.
 
 ## 4. Scope governor (the "trust" in trust engine)
 
-Before any outbound request, the governance layer asks:
+Before any outbound request, the governance layer asks, in order — each
+layer fail-closed:
 
-1. Is the target (host:port, path, method, param) inside the **signed scope
-   manifest** produced by Recon?
-2. Is it inside the **operator's allow-list** (added explicitly, with optional
-   wildcard + explicit exclusions)?
-3. Does the action fall inside the **authorization class** the operator
-   granted (read / bounded-exec / exfiltration-allowed, etc.)?
-4. Is the action rate within the operator's budget (RPM, burst, total)?
+1. **Exclusions first** — does the target match an operator exclusion?
+   (always wins, whatever comes next)
+2. **Operator allow-list** — is `host:port` covered by an explicit allow
+   rule? (bare-host rules would cover every port on that host — rule
+   granularity is the operator's choice, and the OOS demo probe slips
+   through by design when a rule is too coarse)
+3. **Signed manifest (host)** — did Recon (or the operator, for
+   operator-owned fixtures like the negative-control sibling) confirm this
+   exact `host:port`?
+4. **Signed manifest (path)** — does the request path fall under a
+   confirmed path prefix?
+5. **Method gate** — is the HTTP method permitted for this target?
 
 If any answer is *no*, the action is **blocked at the governance layer before
-it leaves the process** and recorded as a **blocked action** in the audit
-log. This is the feature — not an accident — that makes SCOPEHOUND safe to
-point at things better left unscanned.
+it leaves the process** and recorded as a **blocked action** in the evidence
+ledger (with the exact rule reference that produced the refusal). This is the
+feature — not an accident — that makes SCOPEHOUND safe to point at things
+better left unscanned.
 
-Governance also:
+Design notes:
 
-- **Exclusions always win.** An explicit exclusion (host, CIDR, path prefix,
-  path wildcards like `/*`, or a full deny) overrides any allow-list entry of
-  equal or broader specificity.
-- **No implicit scope expansion.** A wildcard in the operator allow-list
-  expands *within* what the operator wrote; the Recon agent cannot grow the
-  allow-list unilaterally. SCOPEHOUND cannot raise its own scope.
-- **Signed manifest.** The Recon scope manifest is hash-chained (see §5) so a
-  later stage cannot claim an element was in scope when it was not.
+- **Exclusions always win.** A deny overrides any allow of equal or broader
+  specificity — denial is checked at layer 1, before anything else runs.
+- **No implicit scope expansion.** Recon can only *intersect* the operator
+  allow-list with what it observed; it cannot add a host no one wrote down.
+  The operator additionally adds operator-owned fixtures (the patched
+  sibling) explicitly, and that addition is hash-chained into the manifest so
+  a later stage cannot claim a wider scope than the chain shows.
+- **Signed manifest.** Each published manifest carries a signature derived
+  from its contents and the previous manifest's signature, which is itself
+  ledgered (`kind: manifest`). A tampered or widened manifest is detectable
+  in O(1) — recompute the sig from the hosts/paths and compare.
+- **Wired, not aspirational.** Budgets (RPM/burst/total) and per-action
+  authorization classes are on the roadmap; in v0.1.0 the governor's four
+  layers are the entire decision path, which is exactly why the demo result
+  is 100% deterministic and re-runnable on a free-tier instance.
 
 This is what allows the live demo to run against a *production-adjacent*
 container without risk: the dashboard, the scanner, and the fixtures in a
@@ -111,7 +125,6 @@ verdict, every blocked action — is a **ledger entry** with:
   "actor": <agent or operator>,
   "kind": "request|response|claim|verdict|blocked|manifest",
   "prev_hash": <hash of previous entry>,
-  "payload_hash": <hash of this entry's payload>,
   "payload_digest": <sha256 of canonical payload>,
   "payload": { ... structured ... }
 }
@@ -151,28 +164,35 @@ The claim payload embeds everything a reviewer would need to re-run it:
 ## 6. State & memory
 
 - **Blackboard facts**: typed records (`asset`, `surface`, `claim`, `fact`).
-  Agents read/write via the orchestrator's shared store (PG for the demo; an
-  in-memory + JSONL snapshot for the local demo).
-- **Per-agent working memory**: compact context kept in the agent's own
-  session (bounded by a soft cap; overflow is triggered to the Compactor, not
-  a hard window). Facts the agent no longer holds locally are still *queryable*
-  — memory is *shared but not co-located*.
-- **No cross-agent free text.** Disagreement is resolved by re-execution, not
-  dialogue (see §3). This is deliberate: free-text "agent A tells agent B why
-  B is wrong" is the classic failure mode that lets agents launder bad
-  reasoning. The ledger is the only record of *what actually ran*.
+  Agents read/write via the shared store; the store is the **only writer** to
+  a claim's status, and it rejects any transition not in the
+  `AllowedClaimTransitions` map (so "Validated" is structurally unreachable
+  from any agent except the Verifier path).
+- **Persistence**: one JSONL file (`DATA_DIR/ledger.jsonl`) is the entire
+  durable state — claims, assets, and facts are re-hydrated from it on boot,
+  and the chain is re-verified before the scanner accepts `/run`. No
+  database.
+- **Per-agent working memory**: the Verifier runs repro-reexecution with
+  minimal context — no memory shared with the Tester. This is deliberate:
+  free-text "agent A tells agent B why B is wrong" is the classic failure
+  mode that lets agents launder bad reasoning. Disagreement is resolved by
+  re-execution (re-run the probe), not dialogue, and the ledger is the only
+  record of *what actually ran*.
 
 ## 7. Failure, rate, latency, and edge-case behavior
 
+The agents in this build are deterministic (no LLM in the hot path), so the
+failure table is about the *mechanisms*, not a provider:
+
 | Condition | Behavior |
 |-----------|----------|
-| LLM provider 400 / 429 | Retried with exponential backoff, with a per-tool-call ceiling; if the provider is *structurally* incompatible (e.g., it rejects a required field), the loop is **not** retried — it flips the affected profile to "unhealthy" and falls over to the next profile in the failover chain; if none remain, the agent parks on `Requires Human` rather than silently degrading |
-| LLM structured output malformed | Validated against the claim schema; on failure, the call is replayed *once* with a stricter prompt, then demoted to `Unverified`; we never silently "fix" a bad claim |
-| Tool / executor failure | Recorded in the ledger; the claim's status reflects the executor failure *against the repro*, not against the system's opinion |
-| Verifier timeout or crash | Claim stays `Under Investigation`; the orchestrator re-dispatches to another Verifier if available, otherwise parks it for manual review. A finding *cannot* be silently promoted on a dead verifier |
-| Rate limit / budget exhausted | Orchestrator stops dispatching *new* work; in-flight work finishes and is written to the ledger; the dashboard shows the budget state live |
-| Scope violation (operator or recon) | Blocked before egress, logged, raised as a **governance event** visible in the dashboard; this is one of the loudest signals in the demo |
-| Live redeploy / host restart | Ledger is persisted to disk; on boot the orchestrator *re-hashes the chain* and re-binds in-flight agent sessions to the persisted blackboard — no state is lost across a restart |
+| Fixture / target down | Recon records the failed probe in the ledger; the manifest is published with what *was* confirmed; claims that depend on the missing asset land in `Requires Manual Review` rather than `Validated` |
+| Probe executor failure (timeout, connection refused) | Recorded as a `request`-kind ledger entry with the error; the claim's status reflects the executor failure *against the repro*, not an opinion — it is demoted, never promoted |
+| Verifier timeout or crash | Claim stays `Under Investigation`; the orchestrator re-dispatches if available, otherwise parks it for manual review. A finding **cannot** be silently promoted on a dead verifier — the store-level transition map makes `Validated` reachable only from `Under Investigation` via the Verifier's actor |
+| Scope violation | Blocked before egress by the governor, appended to the ledger as a `blocked` governance event with rule reference, and raised in the dashboard firehose. The dashboard's blocked counter and the ledger count are written by the same function, so they agree by construction |
+| Ledger file tampered | `Replay()` recomputes each entry's `payload_digest` and each `prev_hash` link; the first mismatch is reported with its exact `seq`. `New()` refuses a broken chain on load, so a scanner cannot serve a tampered chain as if it were intact |
+| Live redeploy / host restart | The ledger is persisted as JSONL; the scanner re-hashes the chain on boot and continues appending from the computed tip — the `prev_hash` of the first new entry links to the tamper-evident last entry of the old file |
+| Block / rate exhaustion (future pluggable budget) | The budget check sits at the same `Allow` gate as scope; a refused budget event is ledgered exactly like a refused scope event, so the audit trail is uniform across both classes of refusal (config surface, not yet wired in v0.1.0) |
 
 ## 8. Concurrency model
 
@@ -211,17 +231,20 @@ The claim payload embeds everything a reviewer would need to re-run it:
 
 ## 10. Scale path (Utility & Scalability, 25% of the rubric)
 
-- **Per-asset parallelism** is tunable (2→N). The Verifier lane scales
-  independently.
-- **Provider failover chain** (§7) lets the same demo run against Groq /
-  OpenRouter / local Ollama without a code change; in production this is the
-  standard path to a self-hosted inference budget.
+- **Per-asset parallelism** is tunable. The Verifier scales independently of
+  the Tester because they share only the blackboard.
+- **Deterministic core, pluggable cognition.** v0.1.0 runs scripted agent
+  logic so the demo is reproducible byte-for-byte and testable without a
+  network key. The same store/ledger/governance substrate is what a later
+  LLM-backed agent plugs into: the governance gate, the probe choke point,
+  and the claim state machine are all agent-agnostic. Swapping "what proposes
+  the probes" does not touch "what is allowed to leave the process."
 - **State** is a blackboard + a ledger; the ledger is a single ordered log, so
   moving to a fleet of orchestrators or sharding by asset group is a
   storage-layer change, not an architecture change.
-- **Guardrails are config** (RPM, burst, total, authorization class) and are
-  carried per-tenant from day one — multi-tenancy is a config boundary, not a
-  rewrite.
+- **Guardrails are config**: allow-list, exclusions, and (future) budgets are
+  operator-bound data read by the governor, carried per-tenant from day one —
+  multi-tenancy is a `DATA_DIR` + policy-file boundary, not a rewrite.
 
 ## 11. Failure modes we intentionally accept
 

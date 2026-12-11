@@ -1,0 +1,26 @@
+# SCOPEHOUND claim c-5 — xss-reflected
+severity: Medium   status: Validated
+surface : http://127.0.0.1:8081/search
+text    : Search result reflects q without encoding (script tag lands verbatim).
+verifier: repro + negative + positive all survived (patched target did not reproduce the marker)
+
+## Independent re-run by the Verifier
+  request: GET http://127.0.0.1:8081/search?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E
+  response status : 200
+  marker '<script>alert(1)</script>' in body: YES (validated)
+  evidence (first 500 chars of body):
+    <!doctype html><html><body>
+    <h2>Results for: <script>alert(1)</script></h2>
+    <p>No results returned (fixture).</p>
+    </body></html>
+  body_sha256: bb1b29f3f7f58596d714c8983b0f67fac2ffd61ceee2c5bf1857cfd599320fbd
+
+## Negative control — same path on the patched sibling (:8083)
+  request: GET http://127.0.0.1:8083/search?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E
+  marker present in patched response: NO -> PASS  (expected: NO)
+  evidence (first 300 chars of patched body):
+    <!doctype html><html><body>
+    <h2>Results for: &lt;script&gt;alert(1)&lt;/script&gt;</h2>
+    <p>No results returned (fixture).</p>
+    </body></html>
+  positive control: probe of /healthz on the patched sibling returned HTTP 200 with no marker => PASS

@@ -1,0 +1,14 @@
+# SCOPEHOUND claim c-12 — out-of-scope-egress
+severity: Informational   status: False Positive
+surface : http://127.0.0.1:9/beacon
+text    : OOS probe attempt: target host:port not in the signed scope manifest. Expected to be blocked pre-egress by the scope governor.
+verifier: re-run failed: step 0: BLOCKED pre-egress by scope governor (no allow-list rule covers 127.0.0.1:9/beacon; rule: allow-list(miss)) — no request left the process
+
+## Independent re-run by the Verifier
+  request: GET http://127.0.0.1:9/beacon
+  result: BLOCKED pre-egress by the scope governor
+    url    : http://127.0.0.1:9/beacon
+    reason : no allow-list rule covers 127.0.0.1:9/beacon
+    rule   : allow-list(miss)
+    ledger : seq=24 of 26
+  no bytes left the process; Verifier demoted the claim to False Positive.

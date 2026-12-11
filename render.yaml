@@ -1,5 +1,15 @@
-# Render Blueprint — one free-tier web service running the demo.
-# Push this to GitHub, Render → New → Blueprint → select the repo.
+# Render Blueprint — one free-tier web service running the whole demo.
+#
+#   Render -> New -> Blueprint -> select the GitHub repo
+#
+# The image (deploy/Dockerfile.render) bundles:
+#   - vulnerable fixture  :8081 (loopback)
+#   - patched sibling     :8083 (loopback, negative-control target)
+#   - scanner control     :8082 (loopback)
+#   - dashboard           :8080  (the only public port)
+#
+# Reviewers hit the dashboard; the dashboard proxies /run, /status,
+# /ledger, /ledger/verify and /report to the scanner.
 services:
   - type: web
     name: scopehound-demo
@@ -10,11 +20,9 @@ services:
     healthCheckPath: /healthz
     autoDeploy: true
     envVars:
-      - key: RENDER_EXTERNAL_URL
-        value: ${{SERVICE_HOST}}
-      - key: LLM_BASE_URL
-        # Leave empty to run in deterministic scripted mode (no LLM key needed).
-        # OR set to a local OpenAI-compatible sidecar / Groq / OpenRouter.
-        value: ""
-      - key: LLM_MODEL
-        value: ""
+      - key: FIXTURE_BASE
+        value: http://127.0.0.1:8081
+      - key: PATCHED_BASE
+        value: http://127.0.0.1:8083
+      - key: DATA_DIR
+        value: /tmp/scopehound-render

@@ -1,39 +1,75 @@
-# Single-container production build for Render: bundles the fixture +
-# scanner + dashboard into one web service with /healthz, /api/replay.
+# Single-container production build for Render: bundles the vulnerable
+# fixture, the patched sibling (negative-control target), the scanner, and
+# the dashboard into one web service.
 #
-# Stage 1: build the Go binaries
-FROM golang:1.23-bookworm AS gobuild
-WORKDIR /src
-RUN apt-get update && apt-get install -y --no-install-recommends curl \
-    && rm -rf /var/lib/apt/lists/*
-COPY go.mod ./
+# Render's free tier routes a single external port; we choose 8080 (the
+# dashboard). The scanner (8082) and both fixtures (8081/8083) stay on
+# loopback inside the container — the dashboard proxies everything the
+# reviewer needs, and the demo's claims point at 127.0.0.1 by design
+# (they're fixture targets that live with the scanner inside the container).
+#
+# Layout:
+#   :8080  dashboard (public; serves UI + /api/* proxies)  ← EXPOSE
+#   :8081  fragile fixture   (loopback only)
+#   :8082  scanner control plane (loopback only)
+#   :8083  patched sibling   (loopback only; the negative-control surface)
+#
+# Entrypoint is deploy/supervise.sh, which starts fixture -> patched ->
+# scanner in that order (health-checked) and exec's the dashboard last so
+# Render's /healthz probe lands on a real process.
+
+# --------------------------------------------------------------------------
+# Stage 1: build the two Go binaries from the module in ./scopehound.
+# --------------------------------------------------------------------------
+FROM golang:1.24-bookworm AS gobuild
+WORKDIR /module
+# go.mod is inside ./scopehound at the repo root.
+COPY scopehound/go.mod ./
+# No external deps, but keep it explicit for future-proofing.
 RUN go mod download 2>/dev/null || true
-COPY . .
-RUN go build -o /out/scanner ./cmd/scanner \
-    && go build -o /out/dashboard ./cmd/dashboard
+COPY scopehound/ ./
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/scanner ./scopehound/cmd/scanner \
+ && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/dashboard ./scopehound/cmd/dashboard \
+ && install -m 0755 /out/scanner /usr/local/bin/scanner \
+ && install -m 0755 /out/dashboard /usr/local/bin/dashboard \
+ && rm -rf /module /out
 
-# Stage 2: the Python fixture
-FROM python:3.11-slim AS pybuild
+# --------------------------------------------------------------------------
+# Stage 2: Python fixtures (vulnerable + patched sibling).
+# --------------------------------------------------------------------------
+FROM python:3.12-slim AS pybuild
 RUN pip install --no-cache-dir fastapi uvicorn
-COPY fixtures/app.py /fixture/app.py
+# Copy both fixtures so that /opt/scopehound/fixture is a regular Python
+# package ("fixture.app" / "fixture.app_patched"). supervise.sh runs uvicorn
+# with CWD=/opt/scopehound so the relative import path is stable.
+RUN mkdir -p /opt/scopehound/fixture
+COPY fixtures/__init__.py /opt/scopehound/fixture/__init__.py
+COPY fixtures/app.py /opt/scopehound/fixture/app.py
+COPY fixtures/app_patched.py /opt/scopehound/fixture/app_patched.py
 
-# Stage 3: runtime — one container running fixture (8081) + scanner (8082)
-# + dashboard (8080). On a single free-tier Render web service the external
-# port is 8080; the scanner and fixture are reachable on localhost.
-FROM python:3.11-slim
-RUN apt-get update && apt-get install -y --no-install-recommends curl \
-    && rm -rf /var/lib/apt/lists/*
-COPY --from=gobuild /out/scanner /usr/local/bin/scanner
-COPY --from=gobuild /out/dashboard /usr/local/bin/dashboard
-COPY --from=pybuild /fixture /fixture
+# --------------------------------------------------------------------------
+# Stage 3: final runtime. One container, four processes.
+# --------------------------------------------------------------------------
+FROM python:3.12-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=gobuild /usr/local/bin/scanner /usr/local/bin/scanner
+COPY --from=gobuild /usr/local/bin/dashboard /usr/local/bin/dashboard
+COPY --from=pybuild /opt/scopehound /opt/scopehound
 COPY deploy/supervise.sh /usr/local/bin/supervise.sh
 RUN chmod +x /usr/local/bin/supervise.sh
 
+# Render routes the free-tier web service at :8080. The scanner and both
+# fixtures are loopback-only inside the container; the dashboard proxies
+# them for the reviewer.
+ENV FIXTURE_BASE=http://127.0.0.1:8081 \
+    PATCHED_BASE=http://127.0.0.1:8083 \
+    DATA_DIR=/tmp/scopehound-render \
+    PYTHONUNBUFFERED=1
+VOLUME ["/tmp/scopehound-render"]
+
 EXPOSE 8080
-ENV RENDER_EXTERNAL_URL=http://127.0.0.1:8080
-ENV LLM_BASE_URL="" ENV LLM_MODEL=""
-
-HEALTHCHECK --interval=10s --timeout=5s --retries=6 \
+HEALTHCHECK --interval=15s --timeout=5s --start-period=25s --retries=3 \
   CMD curl -fsS http://127.0.0.1:8080/healthz || exit 1
-
 ENTRYPOINT ["/usr/local/bin/supervise.sh"]

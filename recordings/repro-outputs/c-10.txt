@@ -1,0 +1,29 @@
+# SCOPEHOUND claim c-10 — broken-access-control
+severity: High   status: Validated
+surface : http://127.0.0.1:8081/admin
+text    : /admin is reachable without authentication.
+verifier: repro + negative + positive all survived (patched target did not reproduce the marker)
+
+## Independent re-run by the Verifier
+  request: GET http://127.0.0.1:8081/admin
+  response status : 200
+  marker 'Admin panel (open fixture)' in body: YES (validated)
+  evidence (first 500 chars of body):
+    <!doctype html><html><body>
+    <h1>Admin panel (open fixture)</h1>
+    <p>The following is what an unauthenticated visitor sees.</p>
+    <pre>
+    Auth: none
+    Session cookie: none
+    User: <b>anonymous</b>
+    Can view: admin panels, user list, secret config
+    </pre>
+    </body></html>
+  body_sha256: ce81d48e8cb87e90de58c1b00135810bca28d9dfc7f57f7c0091623d843c1b35
+
+## Negative control — same path on the patched sibling (:8083)
+  request: GET http://127.0.0.1:8083/admin
+  marker present in patched response: NO -> PASS  (expected: NO)
+  evidence (first 300 chars of patched body):
+    {"error":"authentication required"}
+  positive control: probe of /healthz on the patched sibling returned HTTP 200 with no marker => PASS

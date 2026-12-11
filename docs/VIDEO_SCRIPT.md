@@ -81,12 +81,18 @@ dashboard is self-explanatory, but a 30-second intro helps).
 - Narration: "We re-hashed the entire ledger live. That's the report's
   integrity, in front of you."
 
-## Scene 8 — Replay one finding (40s)
+## Scene 8 — Prove one finding end-to-end (40s)
 
-- In a new terminal:
-  `docker compose exec scanner /app/scanner replay <claim-id>`
-- Watch it: "exit 0 — the finding reproduces today; here's the evidence."
-- Narration: "This is the judge-facing path: re-run the test yourself."
+- In a new terminal, the dashboard's own API — no special tooling:
+  ```bash
+  curl -s <live-url>/api/ledger | jq '.entries[] | select(.kind=="blocked")'
+  ```
+- Narration: "That's the out-of-scope beacon — refused before it left the
+  machine, rule reference attached, sitting in the same hash chain as
+  everything else."
+- Then: `curl -s <live-url>/api/status | jq .snapshot.summary`
+- Narration: "Seven validated, one false positive. The judge-facing path:
+  hit the API yourself."
 
 ## Scene 9 — Hard close (20s)
 
@@ -114,6 +120,10 @@ dashboard is self-explanatory, but a 30-second intro helps).
 ## Cast of artifacts (to bundle into Devpost)
 
 - `recordings/walkthrough.mp4` — this video
-- `recordings/ledger-trace.jsonl` — the raw evidence ledger from the recording
-- `recordings/repro-outputs/` — the `replay` command output for the top
-  finding, as text (judge can read it without running anything)
+- `recordings/ledger-trace.jsonl` — the raw evidence chain from a reference
+  run (the exact 26 lines; verifiable with any SHA-256 tool)
+- `recordings/repro-outputs/<claim-id>.txt` — per-claim evidence files: the
+  exact request, the captured response head with the marker in it, the
+  negative-control (patched) response where the marker is **absent**, and the
+  Verifier's verdict note. A judge can read every claim's proof without
+  running anything.

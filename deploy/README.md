@@ -40,14 +40,25 @@ POST https://<your-render-host>/api/replay
 ```
 
 which kicks off a fresh, full, scoped run and returns a run id. The dashboard
-subscribes to that run's live events over SSE. This is the "let the judge
-press the button" path in the walkthrough.
+polls `/api/status` at ~200 ms and repaints the claim table, the scope card,
+and the blocked-event firehose as the run progresses. This is the "let the
+judge press the button" path in the walkthrough.
+
+Other proxied endpoints (read-only):
+
+```
+GET  https://<your-render-host>/api/status      # run state + snapshot + chain status
+GET  https://<your-render-host>/api/verify      # re-hash the entire ledger, live
+GET  https://<your-render-host>/api/ledger      # full evidence chain (JSON)
+GET  https://<your-render-host>/api/report      # the rendered report
+```
 
 ## Budget / scaling
 
-- **Free tier** is enough for the demo: one web service, one CPU, one GB RAM
-  sustained. The agent's LLM budget depends on the `LLM_BASE_URL` /
-  `LLM_MODEL` you set — if you leave them empty, the demo runs in
-  deterministic scripted mode with no LLM spend.
+- **Free tier** is enough for the demo: one web service, one CPU, 512 MB RAM
+  is plenty (Go binaries + two uvicorn workers). No keys, no LLM spend — the
+  agents are deterministic by design, which is what makes the reference
+  run's `sha256` digests comparable across machines.
 - To scale to production, sharding by asset group is a storage-layer change
-  (the evidence ledger is a single ordered log); no rewrite.
+  (the evidence ledger is a single ordered log); the `DATA_DIR` +
+  allow-list policy is the multi-tenant boundary.
