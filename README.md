@@ -129,27 +129,25 @@ one" are physically different code paths.
 
 ---
 
-## Quick start
+## Quick start — self-host (one command, any Docker box you control)
 
-No cloud, no keys. One of the two:
-
-**Docker (recommended — same image as the live demo):**
-
-```bash
-docker compose up --build     # builds deploy/Dockerfile.render once
-open http://127.0.0.1:8080    # dashboard
-# click "Run SCOPEHOUND"
-```
-
-**Bare-metal (4 processes):**
+The **zero-token, zero-provider-account** route — ideal for a VPS, a cloud VM,
+or a laptop you want to open up. Same image as the live demo:
 
 ```bash
-python3 -m pip install fastapi uvicorn  # fixtures
-python3 -m uvicorn fixtures.app:app          --host 127.0.0.1 --port 8081 & \
-python3 -m uvicorn fixtures.app_patched:app  --host 127.0.0.1 --port 8083 &
-  # scanner: DATA_DIR=/tmp/scopehound PORT=8082 FIXTURE_BASE=http://127.0.0.1:8081 PATCHED_BASE=http://127.0.0.1:8083 go run ./scopehound/cmd/scanner
-  # dashboard: SCANNER_URL=http://127.0.0.1:8082 go run ./scopehound/cmd/dashboard
+git clone https://github.com/damifresh/scopehound.git && cd scopehound
+docker compose up --build -d          # builds deploy/Dockerfile.render, then runs
+sleep 30                              # build + startup
+curl -fsS http://127.0.0.1:8080/healthz          # → {"ok":true,...}
+curl -fsS -X POST http://127.0.0.1:8080/api/replay   # start the demo
+curl -fsS http://127.0.0.1:8080/api/status          # poll until status is idle
 ```
+
+Open `http://127.0.0.1:8080` (or `http://<your-server-ip>:8080`) and press
+**Run SCOPEHOUND**. The container publishes **port 8080**
+(`8080:8080` in `docker-compose.yml`); on a VPS just open 8080 in the host
+firewall (and optionally front it with nginx/Caddy). **No provider account,
+no API keys, no card.**
 
 Then:
 
@@ -163,9 +161,13 @@ Then:
 Deterministic outcome on a clean run: **7 Validated / 1 False Positive,
 concordance 0.875, 26-entry chain, `blocked: 1`.**
 
-## Live demo (Render)
+## Live demo
 
-A free Render instance serves the same single container via
+**Self-host (recommended, zero token):** `docker compose up --build` on any box
+you control — the server and the git repo are all it needs. The server renders
+the same dashboard + `/api/*` you see in the screenshot.
+
+**Optionally on Render ($0/mo, card on file):** the same single container via
 [`deploy/Dockerfile.render`](deploy/Dockerfile.render) +
 [`render.yaml`](render.yaml) (Blueprint): public port 8080 (dashboard +
 `/healthz`), scanner `:8082` and both fixtures `:8081`/`:8083` loopback-only
